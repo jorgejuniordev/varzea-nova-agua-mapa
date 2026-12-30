@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  LngLatBounds,
   Map as MapLibreMap,
   Marker,
   setWorkerUrl,
@@ -11,6 +12,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import {
   FIELD_STATUS,
   GEOLOGY,
+  GEOLOGY_LEGEND,
   SEDE,
   downloadText,
   formatCoord,
@@ -24,7 +26,17 @@ import {
   wellTitle,
 } from './geo'
 import { loadMarks, saveMarks } from './storage'
-import type { FieldMark, FieldStatus, GpsFix, WellCollection, WellFeature, WellFilter, WellProps } from './types'
+import type {
+  FieldMark,
+  FieldStatus,
+  GeologyClass,
+  GeologyHit,
+  GpsFix,
+  WellCollection,
+  WellFeature,
+  WellFilter,
+  WellProps,
+} from './types'
 
 setWorkerUrl(workerUrl)
 
@@ -41,6 +53,7 @@ type Pin = { lat: number; lng: number }
 type Sheet =
   | { kind: 'well'; well: WellFeature }
   | { kind: 'pin'; pin: Pin }
+  | { kind: 'geo'; hit: GeologyHit }
   | { kind: 'mark'; mark: FieldMark }
   | { kind: 'form'; pin: Pin; well: WellFeature | null }
   | { kind: 'list' }
@@ -72,7 +85,7 @@ export default function App() {
   const [gps, setGps] = useState<GpsFix | null>(null)
   const [gpsError, setGpsError] = useState('')
   const [follow, setFollow] = useState(false)
-  const [geologyOn, setGeologyOn] = useState(false)
+  const [geologyOn, setGeologyOn] = useState(true)
   const [sheet, setSheet] = useState<Sheet>(null)
   const [status, setStatus] = useState('Carregando poços…')
   const [form, setForm] = useState<Omit<FieldMark, 'id' | 'createdAt'> | null>(null)
@@ -180,12 +193,22 @@ export default function App() {
           source: 'limite',
           paint: { 'line-color': '#ffffff', 'line-width': 2, 'line-dasharray': [2, 1] },
         })
+        const bounds = new LngLatBounds()
+        const walk = (node: unknown) => {
+          if (Array.isArray(node) && typeof node[0] === 'number') {
+            bounds.extend(node as [number, number])
+            return
+          }
+          if (Array.isArray(node)) node.forEach(walk)
+        }
+        for (const feature of limit.features || []) walk(feature.geometry?.coordinates)
+        if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: 36, duration: 0 })
         map.addSource('geologia', { type: 'geojson', data: geology })
         map.addLayer({
           id: 'geologia',
           type: 'fill',
           source: 'geologia',
-          layout: { visibility: 'none' },
+          layout: { visibility: 'visible' },
           paint: {
             'fill-color': [
               'match',
@@ -200,7 +223,29 @@ export default function App() {
               GEOLOGY.baixo.color,
               GEOLOGY.nd.color,
             ],
-            'fill-opacity': 0.35,
+            'fill-opacity': 0.42,
+          },
+        })
+        map.addLayer({
+          id: 'geologia-linha',
+          type: 'line',
+          source: 'geologia',
+          layout: { visibility: 'visible' },
+          paint: {
+            'line-color': [
+              'match',
+              ['get', 'classe'],
+              'alto',
+              GEOLOGY.alto.color,
+              'cob',
+              GEOLOGY.cob.color,
+              'medb',
+              GEOLOGY.medb.color,
+              'baixo',
+              GEOLOGY.baixo.color,
+              GEOLOGY.nd.color,
+            ],
+            'line-width': 1,
           },
         })
       } catch {
@@ -237,6 +282,24 @@ export default function App() {
       const hits = map.queryRenderedFeatures(event.point, { layers: ['wells', 'marks'] })
       if (hits.length) return
       const pin = { lat: event.lngLat.lat, lng: event.lngLat.lng }
+      const geoHits = map.getLayer('geologia')
+        ? map.queryRenderedFeatures(event.point, { layers: ['geologia'] })
+        : []
+      const props = geoHits[0]?.properties
+      if (props) {
+        const classe = (props.classe as GeologyClass) || 'nd'
+        setSheet({
+          kind: 'geo',
+          hit: {
+            classe,
+            nome: String(props.nome || props.sigla || 'Unidade geológica'),
+            litotipos: String(props.litotipos || ''),
+            lat: pin.lat,
+            lng: pin.lng,
+          },
+        })
+        return
+      }
       setSheet({ kind: 'pin', pin })
     })
     map.on('click', 'wells', (event: MapLayerMouseEvent) => {
@@ -293,12 +356,22 @@ export default function App() {
   useEffect(() => {
     const map = mapRef.current
     if (!mapReady || !map?.getLayer('geologia')) return
-    map.setLayoutProperty('geologia', 'visibility', geologyOn ? 'visible' : 'none')
+    const visibility = geologyOn ? 'visible' : 'none'
+    map.setLayoutProperty('geologia', 'visibility', visibility)
+    if (map.getLayer('geologia-linha')) map.setLayoutProperty('geologia-linha', 'visibility', visibility)
   }, [geologyOn, mapReady])
 
   useEffect(() => {
     const pin =
-      sheet?.kind === 'pin' ? sheet.pin : sheet?.kind === 'form' ? sheet.pin : sheet?.kind === 'mark' ? sheet.mark : null
+      sheet?.kind === 'pin'
+        ? sheet.pin
+        : sheet?.kind === 'geo'
+          ? sheet.hit
+          : sheet?.kind === 'form'
+            ? sheet.pin
+            : sheet?.kind === 'mark'
+              ? sheet.mark
+              : null
     const map = mapRef.current
     if (!map) return
     pinMarker.current?.remove()
@@ -410,6 +483,16 @@ export default function App() {
             </button>
           ))}
         </div>
+        {geologyOn && (
+          <div className="legend">
+            {GEOLOGY_LEGEND.map((id) => (
+              <span key={id}>
+                <i style={{ background: GEOLOGY[id].color }} />
+                {GEOLOGY[id].label} · {GEOLOGY[id].depth}
+              </span>
+            ))}
+          </div>
+        )}
         <p className="status">{gpsError || status}</p>
       </header>
 
@@ -471,6 +554,13 @@ export default function App() {
               pin={sheet.pin}
               onCopy={() => copyCoords(sheet.pin.lat, sheet.pin.lng)}
               onMark={() => openForm(sheet.pin, null)}
+            />
+          )}
+          {sheet.kind === 'geo' && (
+            <GeoCard
+              hit={sheet.hit}
+              onCopy={() => copyCoords(sheet.hit.lat, sheet.hit.lng)}
+              onMark={() => openForm({ lat: sheet.hit.lat, lng: sheet.hit.lng }, null)}
             />
           )}
           {sheet.kind === 'mark' && (
@@ -647,6 +737,35 @@ function WellCard({
           Centralizar
         </button>
         <button onClick={onMark}>Marcar visita</button>
+      </div>
+    </div>
+  )
+}
+
+function GeoCard({ hit, onCopy, onMark }: { hit: GeologyHit; onCopy: () => void; onMark: () => void }) {
+  const info = GEOLOGY[hit.classe]
+  return (
+    <div>
+      <h2>{hit.nome}</h2>
+      <p>
+        <i style={{ background: info.color }} />
+        Chance {info.label.toLowerCase()} de água
+      </p>
+      <p>
+        <b>Profundidade média:</b> {info.depth}
+      </p>
+      <p className="muted">{info.hint}</p>
+      {hit.litotipos && <p className="muted">{hit.litotipos}</p>}
+      <code>{formatCoord(hit.lat, hit.lng)}</code>
+      <p className="warn">A cor vem da geologia em escala 1:1.000.000. Não garante água. A profundidade é faixa de planejamento.</p>
+      <div className="row wrap">
+        <a className="btn" href={googleNavigateUrl(hit.lat, hit.lng)} target="_blank" rel="noreferrer">
+          Ir no Google Maps
+        </a>
+        <button className="ghost" onClick={onCopy}>
+          Copiar coordenada
+        </button>
+        <button onClick={onMark}>Marcar poço aqui</button>
       </div>
     </div>
   )

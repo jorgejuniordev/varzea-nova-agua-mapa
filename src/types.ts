@@ -54,3 +54,11 @@ export type GpsFix = {
 }
 
 export type GeologyClass = 'alto' | 'cob' | 'medb' | 'baixo' | 'nd'
+
+export type GeologyHit = {
+  classe: GeologyClass
+  nome: string
+  litotipos: string
+  lat: number
+  lng: number
+}

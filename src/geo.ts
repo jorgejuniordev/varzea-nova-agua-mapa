@@ -65,33 +65,40 @@ export function geologyClass(nome: string | null, nomePai: string | null): Geolo
   return test(nome) || test(nomePai) || 'nd'
 }
 
-export const GEOLOGY: Record<GeologyClass, { color: string; label: string; hint: string }> = {
+export const GEOLOGY: Record<GeologyClass, { color: string; label: string; depth: string; hint: string }> = {
   alto: {
     color: '#1565c0',
     label: 'Alta',
-    hint: 'Calcário cárstico. Planejar 100 a 120 m. Água costuma ser dura e pode ser salobra.',
+    depth: '100 a 120 m',
+    hint: 'Calcário cárstico. Água costuma ser dura e pode ser salobra.',
   },
   cob: {
     color: '#26a69a',
     label: 'Média (cobertura)',
-    hint: 'Cobertura superficial. Depende da rocha abaixo; se for calcário, planejar 100 a 120 m.',
+    depth: '100 a 120 m se for calcário',
+    hint: 'Cobertura superficial. A chance depende da rocha abaixo.',
   },
   medb: {
     color: '#f9a825',
     label: 'Média-baixa',
-    hint: 'Arenito fraturado. Depende de acertar fraturas. Estimativa: 80 a 150 m.',
+    depth: '80 a 150 m',
+    hint: 'Arenito fraturado. Depende de acertar fraturas.',
   },
   baixo: {
     color: '#c62828',
     label: 'Baixa',
-    hint: 'Siltito, argilito ou diamictito. Estimativa: 80 a 120 m, com risco maior de poço seco.',
+    depth: '80 a 120 m',
+    hint: 'Siltito, argilito ou diamictito. Risco maior de poço seco.',
   },
   nd: {
     color: '#888888',
     label: 'Sem classe',
+    depth: 'sem faixa definida',
     hint: 'Unidade não classificada.',
   },
 }
+
+export const GEOLOGY_LEGEND: GeologyClass[] = ['alto', 'cob', 'medb', 'baixo']
 
 export const FIELD_STATUS: Record<FieldStatus, string> = {
   agua: 'Tem água',
